@@ -18,7 +18,6 @@ target at a time. Existing cars keep their domain unless you override it.
 Use hostnames or user@host. The default SSH user is mushr.
 Exit mushr_jazzy before copying the container or updating a target.
 The saved container includes its writable layer. Keep the files private.
-See COPY_CAR.md for setup and launch instructions.
 HELP
 }
 

@@ -26,43 +26,105 @@ mushr_utils/install/
 
 ## Install
 
-Jazzy uses the existing `~/colcon_ws` location. When upgrading a Humble
-installation, stop its container and back up the old workspace first.
-Bring over assignment source, bags, and calibration as needed. Build
-fresh Jazzy `build/`, `install/`, and `log/` directories.
+### Prepare the Jetson
+
+These steps assume a Jetson Orin flashed with JetPack 7.2 and Ubuntu 24.04.
+Run them on the Jetson as your normal user with internet access.
+
+Check the Jetson Linux release and whether the JetPack libraries are installed.
 
 ```bash
+cat /etc/nv_tegra_release
+dpkg -s nvidia-jetpack | grep '^Status:'
+```
+
+If you skipped the JetPack libraries in SDK Manager, install them now.
+
+```bash
+sudo apt update
+sudo apt install -y nvidia-jetpack
+```
+
+On a fresh host without Docker Engine, install it with Compose v2 and Buildx
+from Ubuntu's package repository.
+
+```bash
+sudo apt update
+sudo apt install -y docker.io docker-compose-v2 docker-buildx
+sudo systemctl enable --now docker
+```
+
+If Docker is already installed, check `docker compose version`. For an
+existing Ubuntu `docker.io` installation missing Compose, run
+`sudo apt install -y docker-compose-v2`. The robot installer can set up
+Compose if needed. For simulation, install it before running the installer.
+
+If `docker info` reports permission denied, add your user to the Docker group.
+Members of this group have root-level access. Log out and back in afterward.
+
+```bash
+sudo usermod -aG docker "$USER"
+```
+
+Verify Docker access and Compose before continuing.
+
+```bash
+docker info
+docker compose version
+```
+
+### Install MuSHR
+
+The public MuSHR repository can be cloned over HTTPS without a GitHub account.
+
+```bash
+sudo apt update
+sudo apt install -y git vcstool
 mkdir -p ~/colcon_ws/src
 cd ~/colcon_ws/src
-git clone <MUSHR_CLASS_REPO_URL> mushr
+git clone --branch mushr-jazzy --single-branch https://github.com/tan7271/mushr_ros2.git mushr
 cd ~/colcon_ws/src/mushr/mushr_utils/install
 ./mushr_install.bash
 ```
 
 The installer will:
-1. Install `python3-vcstool` if missing.
-2. Run `vcs import < ../../base-repos.yaml` from `~/colcon_ws/src/` to
+1. Run `vcs import` with `base-repos.yaml` from `~/colcon_ws/src/` to
    pull workspace dependencies (VESC, transport drivers, YDLidar, and localization).
-3. Prompt for **robot vs sim** — `y` on the car (installs hardware
+2. Prompt for **robot vs sim** — `y` on the car (installs hardware
    drivers, registers nvidia runtime, writes udev rules, adds the user
    to `gpio` group).
-4. Build the selected Jazzy image locally.
-5. Drop `COLCON_IGNORE` into hardware-only packages on sim installs.
-6. Write `mushr_jazzy` here and symlink it into `/usr/local/bin`.
+3. Prompt for **build vs pull**. Choose `n` to pull the prebuilt image
+   from Docker Hub and enter the repository owner's username or organization.
+   The installer pulls `OWNER/mushr-jazzy:robot` for the car or
+   `OWNER/mushr-jazzy:cpu` for simulation. If the pull fails, it builds
+   locally. Choose `y` to build locally from the Dockerfile.
+4. Drop `COLCON_IGNORE` into hardware-only packages on sim installs.
+5. Write `mushr_jazzy` here and symlink it into `/usr/local/bin`.
 
-`nav-repos.yaml` is **NOT** imported automatically — install that
-repo manually if you need the class-code packages. On an existing car,
-copy your assignment checkout into `~/colcon_ws/src/mushr478`.
+### CSE 478 course code
+
+For the assignments and final project, clone the staff repository on the
+host before building. Your UW GitLab account needs access to the staff
+repository and the Jetson's SSH public key registered with that account.
+The standalone MuSHR stack can run teleop and the simulator without the
+course packages.
 
 ```bash
 cd ~/colcon_ws/src
-vcs import < mushr/nav-repos.yaml
+git clone --branch IL-assignment --single-branch \
+  git@gitlab.cs.washington.edu:cse478/staff/mushr478-ros2-staff.git mushr478
 ```
 
-After the container starts (run `mushr_jazzy`), build the workspace:
+The older `nav-repos.yaml` points to a separate GitHub checkout. Use one
+course checkout per workspace to avoid duplicate ROS package names.
+
+### Build the workspace
+
+Run `mushr_jazzy` on the host, then run these commands inside the container:
 
 ```bash
 cd ~/colcon_ws
+apt-get update
 rosdep install --from-paths src --ignore-src -y
 colcon build --symlink-install
 source install/setup.bash
@@ -86,9 +148,7 @@ source install/setup.bash
 
 The image's `~/.bashrc` loads `/opt/ros/jazzy/setup.bash` when you enter
 the container. Run `source ~/colcon_ws/install/setup.bash` to load the
-packages you built. On CPU installs, add
-`--skip-keys "realsense2_camera ydlidar_ros2_driver"` to the rosdep
-command because that profile omits those camera and lidar drivers.
+packages you built.
 
 A second terminal? Run `mushr_jazzy` again — the launcher detects the
 running container and `docker exec`s into it.
@@ -110,7 +170,7 @@ if you ever want to wipe it and start fresh.
 ## Architecture
 
 - **Image** = read-only environment: ROS 2, range_libc, drivers, system
-  deps. Built locally by the installer.
+  deps. Pulled from Docker Hub or built locally by the installer.
 - **Bind mount** = `~/colcon_ws` ↔ `/root/colcon_ws`. Source + build
   artifacts live on the host, persist across container exits.
 - **Compose matrix** = (cpu, robot) × (run, build). CPU/robot differ in

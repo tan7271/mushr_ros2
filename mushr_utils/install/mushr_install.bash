@@ -39,10 +39,17 @@ read -p "Are you installing on the robot and need all the sensor drivers? (y/n) 
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     export MUSHR_REAL_ROBOT=1
-    export MUSHR_COMPOSE_FILE=docker-compose-build-robot.yml
+    profile=robot
 else
     export MUSHR_REAL_ROBOT=0
-    export MUSHR_COMPOSE_FILE=docker-compose-build-cpu.yml
+    profile=cpu
+fi
+export MUSHR_COMPOSE_FILE="docker-compose-build-${profile}.yml"
+
+read -r -p "Build from scratch? (y to build, n to pull from Docker Hub) " build_from_scratch || exit 1
+if [[ ! $build_from_scratch =~ ^[YyNn]$ ]]; then
+    echo "Enter y or n."
+    exit 1
 fi
 
 # Robot-side host setup (only on real robot)
@@ -95,9 +102,20 @@ if [[ $MUSHR_REAL_ROBOT == 1 ]]; then
     sudo udevadm control --reload-rules && sudo udevadm trigger
 fi
 
-# Build the local Jazzy image.
-echo "Building the Jazzy Docker image..."
-docker compose -f "${MUSHR_INSTALL_PATH}/${MUSHR_COMPOSE_FILE}" build || exit 1
+# Both the launcher and local builds use the same image tag.
+if [[ $build_from_scratch =~ ^[Nn]$ ]]; then
+    read -r -p "Docker Hub repository owner: " owner || exit 1
+    image="mushr-jazzy:${profile}"
+    remote_image="docker.io/${owner}/${image}"
+    if ! docker pull "$remote_image" || ! docker tag "$remote_image" "$image"; then
+        echo "Could not use the Docker Hub image. Building locally..."
+        build_from_scratch=y
+    fi
+fi
+if [[ $build_from_scratch =~ ^[Yy]$ ]]; then
+    echo "Building the Jazzy Docker image..."
+    docker compose -f "${MUSHR_INSTALL_PATH}/${MUSHR_COMPOSE_FILE}" build || exit 1
+fi
 
 # If sim, mark hardware-only packages with COLCON_IGNORE so colcon skips them
 if [[ $MUSHR_REAL_ROBOT == 0 ]]; then
